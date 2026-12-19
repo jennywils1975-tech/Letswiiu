@@ -1,0 +1,75 @@
+
+name: Build WiiU iOS Update-Only
+
+on:
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: macos-15
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Find and extract project ZIP
+        run: |
+          mkdir -p source
+
+          ZIP=$(find . -maxdepth 3 -type f \
+            -iname 'WiiU-update-only*.zip' \
+            -not -path './.git/*' -print -quit)
+
+          if [ -z "$ZIP" ]; then
+            echo "WiiU update-only ZIP not found."
+            echo "Files in repository:"
+            find . -maxdepth 3 -type f
+            exit 1
+          fi
+
+          echo "Found ZIP: $ZIP"
+          unzip -q "$ZIP" -d source
+
+          PROJECT_FILE=$(find source -name pubspec.yaml -print -quit)
+
+          if [ -z "$PROJECT_FILE" ]; then
+            echo "pubspec.yaml not found in ZIP."
+            exit 1
+          fi
+
+          PROJECT_DIR=$(dirname "$PROJECT_FILE")
+          GO_MOD="$PROJECT_DIR/native_lib/go.mod"
+
+          if [ ! -f "$GO_MOD" ]; then
+            echo "native_lib/go.mod not found."
+            exit 1
+          fi
+
+          echo "PROJECT_DIR=$PROJECT_DIR" >> "$GITHUB_ENV"
+          echo "GO_MOD_PATH=$GO_MOD" >> "$GITHUB_ENV"
+
+      - name: Setup Go
+        uses: actions/setup-go@v6
+        with:
+          go-version-file: ${{ env.GO_MOD_PATH }}
+
+      - name: Setup Flutter
+        uses: flutter-actions/setup-flutter@v4
+        with:
+          channel: stable
+          version: 3.41.3
+
+      - name: Install dependencies
+        working-directory: ${{ env.PROJECT_DIR }}
+        run: flutter pub get
+
+      - name: Build iOS
+        working-directory: ${{ env.PROJECT_DIR }}
+        run: zsh build_ios.sh
+
+      - name: Upload IPA
+        uses: actions/upload-artifact@v4
+        with:
+          name: WiiU-iOS-Update-Only
+          path: ${{ env.PROJECT_DIR }}/wiiudownloader.ipa
+          if-no-files-found: error
