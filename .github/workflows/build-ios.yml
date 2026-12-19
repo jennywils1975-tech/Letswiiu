@@ -22,7 +22,6 @@ jobs:
 
           if [ -z "$ZIP" ]; then
             echo "WiiU update-only ZIP not found."
-            echo "Files in repository:"
             find . -maxdepth 3 -type f
             exit 1
           fi
@@ -48,6 +47,47 @@ jobs:
           echo "PROJECT_DIR=$PROJECT_DIR" >> "$GITHUB_ENV"
           echo "GO_MOD_PATH=$GO_MOD" >> "$GITHUB_ENV"
 
+      - name: Patch iOS Swift compatibility
+        run: |
+          echo "Finding AppDelegate.swift..."
+
+          APP_DELEGATE=$(find source -path '*/ios/Runner/AppDelegate.swift' -print -quit)
+
+          if [ -z "$APP_DELEGATE" ]; then
+            echo "AppDelegate.swift not found!"
+            exit 1
+          fi
+
+          echo "File found: $APP_DELEGATE"
+
+          python3 - "$APP_DELEGATE" <<'PY'
+          import re
+          import sys
+
+          path = sys.argv[1]
+
+          with open(path, "r", encoding="utf-8") as f:
+              content = f.read()
+
+          content = re.sub(
+              r'\[\s*\.withSecurityScope\s*\]',
+              '[]',
+              content
+          )
+
+          with open(path, "w", encoding="utf-8") as f:
+              f.write(content)
+
+          print("AppDelegate.swift patched.")
+          PY
+
+          if grep -n "withSecurityScope" "$APP_DELEGATE"; then
+            echo "Patch failed: withSecurityScope still exists."
+            exit 1
+          else
+            echo "PATCH CONFIRMED: no withSecurityScope found."
+          fi
+
       - name: Setup Go
         uses: actions/setup-go@v6
         with:
@@ -59,7 +99,7 @@ jobs:
           channel: stable
           version: 3.41.3
 
-      - name: Install dependencies
+      - name: Install Flutter dependencies
         working-directory: ${{ env.PROJECT_DIR }}
         run: flutter pub get
 
