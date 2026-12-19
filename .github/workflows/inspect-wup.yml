@@ -1,0 +1,67 @@
+
+name: Inspect Wii U Database
+
+on:
+  workflow_dispatch:
+
+jobs:
+  inspect:
+    runs-on: macos-15
+
+    steps:
+      - name: Inspect Wii U records
+        run: |
+          python3 - <<'PY'
+          import json
+          import urllib.request
+          from collections import Counter
+
+          url = "https://dantheman827.github.io/nus-info/complete-wup.json"
+
+          request = urllib.request.Request(
+              url,
+              headers={"User-Agent": "Letswiiu-Inspector/1.0"}
+          )
+
+          with urllib.request.urlopen(request, timeout=45) as response:
+              data = json.load(response)
+
+          print("Total Wii U records:", len(data))
+
+          prefixes = Counter(
+              title_id[:8] for title_id in data
+          )
+
+          print("\nTitle ID prefix counts:")
+          for prefix, count in sorted(prefixes.items()):
+              print(prefix, count)
+
+          print("\nSample records by title type:")
+
+          wanted = [
+              "00050000",
+              "0005000E",
+              "0005000C",
+              "00050002"
+          ]
+
+          for prefix in wanted:
+              print("\nPREFIX:", prefix)
+
+              samples = [
+                  (tid, regions)
+                  for tid, regions in data.items()
+                  if tid.startswith(prefix)
+              ][:2]
+
+              for tid, regions in samples:
+                  print("Title ID:", tid)
+                  print("Regions:", list(regions.keys()))
+
+                  for region, record in list(regions.items())[:2]:
+                      print("Region:", region)
+                      print("Name:", record.get("name"))
+                      print("Product code:", record.get("product_code"))
+
+          print("\nInspection completed.")
+          PY
