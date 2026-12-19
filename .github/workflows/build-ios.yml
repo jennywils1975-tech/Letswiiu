@@ -69,35 +69,59 @@ jobs:
           # Fix iOS Swift compatibility
           content = content.replace(".withSecurityScope", "")
 
-          # Replace unsafe Flutter controller cast
-          pattern = r'controller\?\.binaryMessenger\s*\?\?\s*\(window\?\.rootViewController\s+as!\s+FlutterViewController\)\.binaryMessenger'
+          # Replace the unsafe binary messenger expression
+          pattern = r'binaryMessenger:\s*(?:controller\?\.binaryMessenger\s*\?\?\s*\(window\?\.rootViewController\s+as!\s+FlutterViewController\)\.binaryMessenger|self\.registrar\(forPlugin:\s*"WiiUFolderBookmark"\)\.messenger\(\))'
 
-          replacement = 'self.registrar(forPlugin: "WiiUFolderBookmark").messenger()'
+          content, count = re.subn(
+              pattern,
+              'binaryMessenger: registrar.messenger()',
+              content
+          )
 
-          content, count = re.subn(pattern, replacement, content)
+          if count == 0 and 'binaryMessenger: registrar.messenger()' not in content:
+              raise SystemExit("Could not locate the Flutter messenger expression.")
 
-          if count == 0:
-              if replacement not in content:
-                  print("Original startup expression not found!")
-                  raise SystemExit(1)
-              print("Startup patch already applied.")
-          else:
-              print("Startup expression patched.")
-
-          # Remove unnecessary controller declaration
+          # Remove the old controller declaration
           content = re.sub(
               r'(?m)^[ \t]*let controller = window\?\.rootViewController as\? FlutterViewController[ \t]*\n',
               '',
               content
           )
 
+          # Add safe optional registrar unwrapping
+          if 'guard let registrar = self.registrar(forPlugin:' not in content:
+              pattern = r'(?m)^([ \t]*)let channel = FlutterMethodChannel\('
+
+              replacement = (
+                  r'\1guard let registrar = self.registrar(forPlugin: "WiiUFolderBookmark") else {\n'
+                  r'\1  return false\n'
+                  r'\1}\n'
+                  r'\1let channel = FlutterMethodChannel('
+              )
+
+              content, count = re.subn(pattern, replacement, content, count=1)
+
+              if count == 0:
+                  raise SystemExit("Could not locate FlutterMethodChannel declaration.")
+
+          # Explicitly type Flutter callback parameters
+          content = re.sub(
+              r'channel\.setMethodCallHandler\s*\{\s*\[weak self\]\s*call,\s*result\s*in',
+              'channel.setMethodCallHandler { [weak self] (call: FlutterMethodCall, result: @escaping FlutterResult) in',
+              content
+          )
+
+          # Give nil an explicit optional type
+          content = content.replace('result?(nil)', 'result?(nil as Any?)')
+          content = content.replace('result(nil)', 'result(nil as Any?)')
+
           with open(path, "w", encoding="utf-8") as f:
               f.write(content)
 
-          print("Swift patch completed.")
+          print("Swift compatibility and startup patches applied.")
           PY
 
-          echo "Checking patches..."
+          echo "Checking patched source..."
 
           if grep -n "withSecurityScope" "$APP_DELEGATE"; then
             echo "Swift compatibility patch failed!"
@@ -109,8 +133,12 @@ jobs:
             exit 1
           fi
 
+          if ! grep -q 'guard let registrar = self.registrar' "$APP_DELEGATE"; then
+            echo "Safe registrar check is missing!"
+            exit 1
+          fi
+
           echo "PATCH SUCCESSFUL"
-          echo "Showing patched AppDelegate:"
           sed -n '1,110p' "$APP_DELEGATE"
 
       - name: Setup Go
