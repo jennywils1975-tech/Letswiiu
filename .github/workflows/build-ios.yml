@@ -1,0 +1,58 @@
+
+name: Build WiiUDownloader iOS IPA
+
+on:
+  push:
+    branches:
+      - main
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: macos-15
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Extract source ZIP
+        run: |
+          set -e
+          shopt -s nullglob
+          zips=( *.zip )
+          if [ ${#zips[@]} -ne 1 ]; then
+            echo "Expected exactly one ZIP file in repository root."
+            exit 1
+          fi
+          mkdir source
+          unzip -q "${zips[0]}" -d source
+          PROJECT_DIR=$(find source -name pubspec.yaml -print -quit | xargs dirname)
+          if [ -z "$PROJECT_DIR" ]; then
+            echo "Could not find pubspec.yaml"
+            exit 1
+          fi
+          cp -R "$PROJECT_DIR"/. .
+          rm -rf source
+
+      - name: Setup Go
+        uses: actions/setup-go@v6
+        with:
+          go-version-file: native_lib/go.mod
+
+      - name: Setup Flutter
+        uses: flutter-actions/setup-flutter@v4
+        with:
+          channel: stable
+          version: 3.41.3
+
+      - name: Install dependencies
+        run: flutter pub get
+
+      - name: Build iOS IPA
+        run: zsh build_ios.sh
+
+      - name: Upload IPA
+        uses: actions/upload-artifact@v4
+        with:
+          name: WiiUDownloader-iOS-IPA
+          path: wiiudownloader.ipa
