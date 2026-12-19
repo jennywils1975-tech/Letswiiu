@@ -22,7 +22,6 @@ jobs:
 
           if [ -z "$ZIP" ]; then
             echo "WiiU update-only ZIP not found."
-            find . -maxdepth 3 -type f
             exit 1
           fi
 
@@ -32,7 +31,7 @@ jobs:
           PROJECT_FILE=$(find source -name pubspec.yaml -print -quit)
 
           if [ -z "$PROJECT_FILE" ]; then
-            echo "pubspec.yaml not found in ZIP."
+            echo "pubspec.yaml not found."
             exit 1
           fi
 
@@ -49,8 +48,6 @@ jobs:
 
       - name: Patch iOS Swift compatibility
         run: |
-          echo "Finding AppDelegate.swift..."
-
           APP_DELEGATE=$(find source -path '*/ios/Runner/AppDelegate.swift' -print -quit)
 
           if [ -z "$APP_DELEGATE" ]; then
@@ -58,10 +55,9 @@ jobs:
             exit 1
           fi
 
-          echo "File found: $APP_DELEGATE"
+          echo "Patching: $APP_DELEGATE"
 
           python3 - "$APP_DELEGATE" <<'PY'
-          import re
           import sys
 
           path = sys.argv[1]
@@ -69,24 +65,28 @@ jobs:
           with open(path, "r", encoding="utf-8") as f:
               content = f.read()
 
-          content = re.sub(
-              r'\[\s*\.withSecurityScope\s*\]',
-              '[]',
-              content
+          content = content.replace(
+              ".withSecurityScope",
+              ""
           )
 
           with open(path, "w", encoding="utf-8") as f:
               f.write(content)
 
-          print("AppDelegate.swift patched.")
+          print("Swift file patched.")
           PY
 
+          echo "Checking for remaining errors..."
+
           if grep -n "withSecurityScope" "$APP_DELEGATE"; then
-            echo "Patch failed: withSecurityScope still exists."
+            echo "Patch failed!"
             exit 1
-          else
-            echo "PATCH CONFIRMED: no withSecurityScope found."
           fi
+
+          echo "PATCH SUCCESSFUL"
+
+          echo "Showing patched lines:"
+          sed -n '75,115p' "$APP_DELEGATE"
 
       - name: Setup Go
         uses: actions/setup-go@v6
@@ -99,7 +99,7 @@ jobs:
           channel: stable
           version: 3.41.3
 
-      - name: Install Flutter dependencies
+      - name: Install dependencies
         working-directory: ${{ env.PROJECT_DIR }}
         run: flutter pub get
 
