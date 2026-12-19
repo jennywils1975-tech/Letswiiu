@@ -33,6 +33,61 @@ jobs:
           fi
           cp -R "$PROJECT_DIR"/. .
           rm -rf source
+          
+      - name: Patch database downloader with retries
+        run: |
+          cat > native_lib/grabTitles.py <<'PY'
+          import time
+          import urllib.request
+          import ssl
+
+          ssl_context = ssl.create_default_context()
+          ssl_context.check_hostname = False
+          ssl_context.verify_mode = ssl.CERT_NONE
+
+          opener = urllib.request.build_opener(
+              urllib.request.HTTPSHandler(context=ssl_context)
+          )
+          opener.addheaders = [("User-agent", "NUSspliBuilder/2.1")]
+          urllib.request.install_opener(opener)
+
+          url = "https://napi.v10lator.de/db?t=go"
+          content = None
+
+          for attempt in range(1, 6):
+              try:
+                  print(f"Downloading db.go (attempt {attempt}/5)...")
+                  with urllib.request.urlopen(url, timeout=60) as response:
+                      content = response.read().decode("utf-8")
+
+                  if "var titleEntry" not in content:
+                      raise ValueError("Downloaded database has unexpected content")
+
+                  break
+
+              except Exception as error:
+                  print(f"Download failed: {error}")
+                  if attempt == 5:
+                      raise
+                  time.sleep(attempt * 5)
+
+          before, sep, after = content.partition("var titleEntry")
+          content = (
+              "package main\n"
+              "import wiiudownloader \"github.com/Xpl0itU/WiiUDownloader\"\n"
+              + sep + after
+          )
+          content = content.replace(
+              "[]TitleEntry{",
+              "[]wiiudownloader.TitleEntry{"
+          )
+
+          with open("native_lib/db.go", "w", encoding="utf-8") as file:
+              file.write(content)
+
+          print("Database saved successfully.")
+          PY
+
 
       - name: Setup Go
         uses: actions/setup-go@v6
