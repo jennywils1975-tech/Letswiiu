@@ -59,44 +59,45 @@ jobs:
 
           python3 - "$APP_DELEGATE" <<'PY'
           import sys
+          import re
 
           path = sys.argv[1]
 
           with open(path, "r", encoding="utf-8") as f:
               content = f.read()
 
-          # Fix Swift compatibility issue
+          # Fix iOS Swift compatibility
           content = content.replace(".withSecurityScope", "")
 
-          # Replace unsafe Flutter root view controller cast
-          old_code = """    let controller = window?.rootViewController as? FlutterViewController
-            let channel = FlutterMethodChannel(
-              name: bookmarkChannelName,
-              binaryMessenger: controller?.binaryMessenger ?? (window?.rootViewController as! FlutterViewController).binaryMessenger
-            )"""
+          # Replace unsafe Flutter controller cast
+          pattern = r'controller\?\.binaryMessenger\s*\?\?\s*\(window\?\.rootViewController\s+as!\s+FlutterViewController\)\.binaryMessenger'
 
-          new_code = """    let registrar = self.registrar(forPlugin: "WiiUFolderBookmark")
-            let channel = FlutterMethodChannel(
-              name: bookmarkChannelName,
-              binaryMessenger: registrar.messenger()
-            )"""
+          replacement = 'self.registrar(forPlugin: "WiiUFolderBookmark").messenger()'
 
-          if old_code in content:
-              content = content.replace(old_code, new_code)
-              print("Startup code patched successfully.")
-          elif "registrar.messenger()" in content:
-              print("Startup patch already exists.")
+          content, count = re.subn(pattern, replacement, content)
+
+          if count == 0:
+              if replacement not in content:
+                  print("Original startup expression not found!")
+                  raise SystemExit(1)
+              print("Startup patch already applied.")
           else:
-              print("Expected startup code not found!")
-              raise SystemExit(1)
+              print("Startup expression patched.")
+
+          # Remove unnecessary controller declaration
+          content = re.sub(
+              r'(?m)^[ \t]*let controller = window\?\.rootViewController as\? FlutterViewController[ \t]*\n',
+              '',
+              content
+          )
 
           with open(path, "w", encoding="utf-8") as f:
               f.write(content)
 
-          print("Swift compatibility patch complete.")
+          print("Swift patch completed.")
           PY
 
-          echo "Checking patch..."
+          echo "Checking patches..."
 
           if grep -n "withSecurityScope" "$APP_DELEGATE"; then
             echo "Swift compatibility patch failed!"
@@ -104,12 +105,13 @@ jobs:
           fi
 
           if grep -n "rootViewController as! FlutterViewController" "$APP_DELEGATE"; then
-            echo "Unsafe startup cast still exists!"
+            echo "Unsafe forced cast remains!"
             exit 1
           fi
 
           echo "PATCH SUCCESSFUL"
-          sed -n '75,115p' "$APP_DELEGATE"
+          echo "Showing patched AppDelegate:"
+          sed -n '1,110p' "$APP_DELEGATE"
 
       - name: Setup Go
         uses: actions/setup-go@v6
