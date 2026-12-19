@@ -20,67 +20,89 @@ jobs:
           set -e
           shopt -s nullglob
           zips=( *.zip )
+
           if [ ${#zips[@]} -ne 1 ]; then
             echo "Expected exactly one ZIP file in repository root."
             exit 1
           fi
+
           mkdir source
           unzip -q "${zips[0]}" -d source
+
           PROJECT_DIR=$(find source -name pubspec.yaml -print -quit | xargs dirname)
+
           if [ -z "$PROJECT_DIR" ]; then
             echo "Could not find pubspec.yaml"
             exit 1
           fi
+
           cp -R "$PROJECT_DIR"/. .
           rm -rf source
 
-      - name: Patch database downloader
+      - name: Restore original database downloader with retries
         run: |
           cat > native_lib/grabTitles.py <<'PY'
+          #!/usr/bin/env python3
           import os
-          import subprocess
+          import ssl
           import time
+          import urllib.request
+          import http.client
+          import socket
 
           url = "https://napi.v10lator.de/db?t=go"
-          temp = "db_temp.go"
+
+          ssl_context = ssl.create_default_context()
+          ssl_context.check_hostname = False
+          ssl_context.verify_mode = ssl.CERT_NONE
+
+          opener = urllib.request.build_opener(
+              urllib.request.HTTPSHandler(context=ssl_context)
+          )
+          opener.addheaders = [
+              ("User-agent", "NUSspliBuilder/2.1")
+          ]
+          urllib.request.install_opener(opener)
+
+          def checkAndDeleteFile(file):
+              if os.path.exists(file):
+                  os.remove(file)
+
+          checkAndDeleteFile("db.go")
+
           content = None
 
           for attempt in range(1, 6):
               try:
-                  print(f"Downloading db.go (attempt {attempt}/5)...")
-                  subprocess.run([
-                      "curl",
-                      "--http1.1",
-                      "--compressed",
-                      "--retry", "3",
-                      "--retry-all-errors",
-                      "--retry-delay", "5",
-                      "--connect-timeout", "20",
-                      "--max-time", "60",
-                      "-fL",
-                      "-H", "User-Agent: NUSspliBuilder/2.2",
-                      "-o", temp,
-                      url
-                  ], check=True)
+                  print(f"Downloading db.go (attempt {attempt}/5)...",
+                        flush=True)
 
-                  with open(temp, "r", encoding="utf-8") as f:
-                      content = f.read()
+                  with urllib.request.urlopen(url, timeout=60) as response:
+                      content = response.read().decode("utf-8")
 
                   if "var titleEntry" not in content:
-                      raise ValueError("Unexpected database content")
+                      raise ValueError("Unexpected database format")
 
                   break
 
-              except Exception as error:
-                  print(f"Download failed: {error}")
+              except (
+                  urllib.error.URLError,
+                  http.client.HTTPException,
+                  socket.timeout,
+                  ConnectionError,
+                  ValueError
+              ) as error:
+                  print(f"Download failed: {error}", flush=True)
+
                   if attempt == 5:
                       raise
+
                   time.sleep(attempt * 5)
 
           before, sep, after = content.partition("var titleEntry")
 
           if not sep:
-              raise ValueError("Database format is invalid")
+              raise ValueError("Could not find var titleEntry")
 
           content = (
               "package main\n"
@@ -96,10 +118,7 @@ jobs:
           with open("db.go", "w", encoding="utf-8") as f:
               f.write(content)
 
-          if os.path.exists(temp):
-              os.remove(temp)
-
-          print("Database saved successfully.")
+          print("Database saved successfully.", flush=True)
           PY
 
       - name: Setup Go
@@ -124,3 +143,4 @@ jobs:
         with:
           name: Letswiiu-iOS-IPA
           path: wiiudownloader.ipa
+          if-no-files-found: error
