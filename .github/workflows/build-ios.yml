@@ -1,5 +1,5 @@
 
-name: Build WiiUDownloader iOS IPA
+name: Build Letswiiu iOS IPA
 
 on:
   push:
@@ -50,6 +50,7 @@ jobs:
                   print(f"Downloading db.go (attempt {attempt}/5)...")
                   subprocess.run([
                       "curl",
+                      "--http1.1",
                       "--compressed",
                       "--retry", "3",
                       "--retry-all-errors",
@@ -121,5 +122,5 @@ jobs:
       - name: Upload IPA
         uses: actions/upload-artifact@v4
         with:
-          name: WiiUDownloader-iOS-IPA
+          name: Letswiiu-iOS-IPA
           path: wiiudownloader.ipa
