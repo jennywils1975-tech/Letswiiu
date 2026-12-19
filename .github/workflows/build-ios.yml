@@ -46,7 +46,7 @@ jobs:
           echo "PROJECT_DIR=$PROJECT_DIR" >> "$GITHUB_ENV"
           echo "GO_MOD_PATH=$GO_MOD" >> "$GITHUB_ENV"
 
-      - name: Patch iOS Swift compatibility
+      - name: Patch iOS Swift compatibility and startup
         run: |
           APP_DELEGATE=$(find source -path '*/ios/Runner/AppDelegate.swift' -print -quit)
 
@@ -65,27 +65,50 @@ jobs:
           with open(path, "r", encoding="utf-8") as f:
               content = f.read()
 
-          content = content.replace(
-              ".withSecurityScope",
-              ""
-          )
+          # Fix Swift compatibility issue
+          content = content.replace(".withSecurityScope", "")
+
+          # Replace unsafe Flutter root view controller cast
+          old_code = """    let controller = window?.rootViewController as? FlutterViewController
+            let channel = FlutterMethodChannel(
+              name: bookmarkChannelName,
+              binaryMessenger: controller?.binaryMessenger ?? (window?.rootViewController as! FlutterViewController).binaryMessenger
+            )"""
+
+          new_code = """    let registrar = self.registrar(forPlugin: "WiiUFolderBookmark")
+            let channel = FlutterMethodChannel(
+              name: bookmarkChannelName,
+              binaryMessenger: registrar.messenger()
+            )"""
+
+          if old_code in content:
+              content = content.replace(old_code, new_code)
+              print("Startup code patched successfully.")
+          elif "registrar.messenger()" in content:
+              print("Startup patch already exists.")
+          else:
+              print("Expected startup code not found!")
+              raise SystemExit(1)
 
           with open(path, "w", encoding="utf-8") as f:
               f.write(content)
 
-          print("Swift file patched.")
+          print("Swift compatibility patch complete.")
           PY
 
-          echo "Checking for remaining errors..."
+          echo "Checking patch..."
 
           if grep -n "withSecurityScope" "$APP_DELEGATE"; then
-            echo "Patch failed!"
+            echo "Swift compatibility patch failed!"
+            exit 1
+          fi
+
+          if grep -n "rootViewController as! FlutterViewController" "$APP_DELEGATE"; then
+            echo "Unsafe startup cast still exists!"
             exit 1
           fi
 
           echo "PATCH SUCCESSFUL"
-
-          echo "Showing patched lines:"
           sed -n '75,115p' "$APP_DELEGATE"
 
       - name: Setup Go
